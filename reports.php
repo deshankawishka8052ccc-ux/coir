@@ -19,9 +19,11 @@ if (isset($_GET['toggle_status']) && isset($_GET['current_status'])) {
     header("Location: reports.php"); exit();
 }
 
-// --- UNMERGE HANDLING ---
+// --- MULTIPLE UNMERGE HANDLING (ලෝඩ් 3-4ක් වුණත් තිබ්බ තැනටම යැවීම) ---
 if (isset($_GET['unmerge_id'])) {
     $target_id = intval($_GET['unmerge_id']);
+    
+    // මේ ලෝඩ් එක වෙනත් ප්‍රධාන ලෝඩ් එකකට එකතු කරලද තියෙන්නේ බලන්න
     $res = $conn->query("SELECT merged_with, backup_kilo, backup_due FROM transactions WHERE id = $target_id");
     if ($res && $row = $res->fetch_assoc()) {
         $main_id = intval($row['merged_with']);
@@ -29,8 +31,11 @@ if (isset($_GET['unmerge_id'])) {
         $original_due = floatval($row['backup_due']);
 
         if ($main_id > 0) {
+            // 1. ප්‍රධාන ලෝඩ් එකෙන් මේ ලෝඩ් එකේ කිලෝ සහ ණය අඩු කරන්න
             $conn->query("UPDATE transactions SET kilo = kilo - $original_kilo, due_money = due_money - $original_due WHERE id = $main_id");
-            $conn->query("UPDATE transactions SET kilo = $original_kilo, due_money = $original_due, status = 'Pending', paid_date = NULL, merged_with = NULL WHERE id = $target_id");
+            
+            // 2. මේ ලෝඩ් එක ආපහු පරණ විදිහටම Pending කරලා, දත්ත යථා තත්ත්වයට පත් කිරීම
+            $conn->query("UPDATE transactions SET kilo = $original_kilo, due_money = $original_due, status = 'Pending', paid_date = NULL, merged_with = NULL, backup_kilo = 0, backup_due = 0 WHERE id = $target_id");
         }
     }
     header("Location: reports.php"); exit();
@@ -39,13 +44,14 @@ if (isset($_GET['unmerge_id'])) {
 // --- DATA DELETE HANDLING ---
 if (isset($_GET['delete_id'])) {
     $delete_id = intval($_GET['delete_id']);
-    $conn->query("UPDATE transactions SET merged_with = NULL, status = 'Pending' WHERE merged_with = $delete_id");
+    // මකන ලෝඩ් එකට සැබැඳි සියලුම සබ්-ලෝඩ් ආපහු නිදහස් කරන්න
+    $conn->query("UPDATE transactions SET kilo = backup_kilo, due_money = backup_due, status = 'Pending', paid_date = NULL, merged_with = NULL WHERE merged_with = $delete_id");
     $conn->query("DELETE FROM buyer_advances WHERE transaction_id = $delete_id");
     $conn->query("DELETE FROM transactions WHERE id = $delete_id");
     header("Location: reports.php"); exit();
 }
 
-// --- 💡 DATA UPDATE & LOAD DROPS HANDLING ---
+// --- DATA UPDATE & MULTIPLE COMBINE HANDLING ---
 if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
     $tx_id = intval($_POST['editIndex']);
     $buyer_id = $_POST['editBuyerId'];
@@ -57,7 +63,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
     $status = $_POST['editStatus'];
     $paid_date_query = ($status == 'Paid') ? "IFNULL(paid_date, CURDATE())" : "NULL";
 
-    // 1. පරණ Load Drops සියල්ල මකා අලුත් ඒවා ඇතුළත් කිරීම
+    // 1. Kilo Drops සේව් කිරීම
     $conn->query("DELETE FROM load_drops WHERE transaction_id = $tx_id");
     if (isset($_POST['drop_kilos']) && is_array($_POST['drop_kilos'])) {
         $drop_dates = $_POST['drop_dates'];
@@ -74,10 +80,23 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
         }
     }
 
-    // 2. Auto-Combine Logic
-    if (isset($_POST['chkCombine']) && !empty($_POST['editMergeWith'])) {
-        $merge_target_id = intval($_POST['editMergeWith']); 
-        $conn->query("UPDATE transactions SET backup_kilo = kilo, backup_due = due_money, kilo = 0, scale_fee = 0, due_money = 0, extra_naya = 0, status = 'Paid', paid_date = CURDATE(), merged_with = $tx_id WHERE id = $merge_target_id");
+    // 2. MULTIPLE COMBINE LOGIC (ලෝඩ් 3, 4ක් ටික් කරලා තිබුණොත් ඒවා එකතු කිරීම)
+    if (isset($_POST['chkCombine']) && isset($_POST['merge_targets']) && is_array($_POST['merge_targets'])) {
+        foreach ($_POST['merge_targets'] as $target_id) {
+            $t_id = intval($target_id);
+            
+            // කලින් Merge වෙලා නැති එකක් නම් විතරක් Merge කරන්න
+            $check = $conn->query("SELECT merged_with, kilo, due_money FROM transactions WHERE id = $t_id");
+            if($check && $cRow = $check->fetch_assoc()) {
+                if(empty($cRow['merged_with'])) {
+                    $t_kilo = floatval($cRow['kilo']);
+                    $t_due = floatval($cRow['due_money']);
+                    
+                    // සබ් ලෝඩ් එකේ දත්ත බැකප් කර ශුන්‍ය කර Paid (Merged) තත්ත්වයට පත් කිරීම
+                    $conn->query("UPDATE transactions SET backup_kilo = $t_kilo, backup_due = $t_due, kilo = 0, scale_fee = 0, due_money = 0, extra_naya = 0, status = 'Paid', paid_date = CURDATE(), merged_with = $tx_id WHERE id = $t_id");
+                }
+            }
+        }
     }
 
     // 3. ප්‍රධාන Transaction එක Update කිරීම
@@ -118,7 +137,6 @@ $sql .= " ORDER BY t.received_date DESC";
 $result = $conn->query($sql);
 $transactionsList = [];
 while ($row = $result->fetch_assoc()) { 
-    // සෑම ලෝඩ් එකකටම අදාළ Drops ටික ඩේටාබේස් එකෙන් ලබා ගැනීම
     $tx_id = $row['id'];
     $dropRes = $conn->query("SELECT * FROM load_drops WHERE transaction_id = $tx_id ORDER BY drop_date ASC");
     $drops = [];
@@ -235,7 +253,8 @@ $conn->close();
                             $merged_label = "";
                             if(!empty($item['merged_with'])) {
                                 $merged_label = "<br><span class='text-[10px] text-purple-600 font-bold'>(Merged w/ INV-".$item['merged_with'].")</span>";
-                                $merged_label .= "<br><a href='reports.php?unmerge_id=".$item['id']."' class='text-[9px] bg-red-100 text-red-700 px-2 py-0.5 rounded font-black block mt-1 w-max mx-auto'>Unmerge</a>";
+                                // 💡 මෙන්න මෙතනට තහවුරු කිරීමේ (Confirmation Alert) onclick ලොජික් එක එකතු කළා මචං!
+                                $merged_label .= "<br><a href='reports.php?unmerge_id=".$item['id']."' onclick=\"return confirm('ඔබට විශ්වාසද මෙම ලෝඩ් එක ප්‍රධාන බිලෙන් ඉවත් කර (Unmerge) නැවත Pending තත්ත්වයට පත් කිරීමට අවශ්‍ය බව?');\" class='text-[10px] bg-red-500 text-white font-black px-2 py-0.5 rounded block mt-1 w-max mx-auto hover:bg-red-600'>Unmerge 🔄</a>";
                             }
                             
                             $dropCount = count($item['drops']);
@@ -246,7 +265,6 @@ $conn->close();
                             <td class="font-black text-xs">[<?php echo $item['buyer_id']; ?>] <?php echo $item['buyer_name']; ?></td>
                             <td class="font-bold text-green-700 text-center"><?php echo $item['load_number'] . $merged_label; ?></td>
                             
-                            <!-- 💡 Kilos Container with Dropdown Badge -->
                             <td>
                                 <span class="font-bold"><?php echo number_format($item['kilo']); ?> KG</span>
                                 <?php if($dropCount > 0): ?>
@@ -275,7 +293,6 @@ $conn->close();
                             </td>
                         </tr>
 
-                        <!-- 💡 EXPANDABLE DROP ROW (වාර 4ක කිලෝ වෙන වෙනම බලාගැනීමට) -->
                         <?php if($dropCount > 0): ?>
                         <tr id="dropRow-<?php echo $item['id']; ?>" class="hidden bg-blue-50/40">
                             <td colspan="12" class="p-4 border-l-4 border-blue-500">
@@ -299,11 +316,11 @@ $conn->close();
         </div>
     </main>
 
-    <!-- Modal for Data Edit & Dynamic Drops -->
+    <!-- Modal Form -->
     <div id="editModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden z-[100] flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-xl rounded-[2.5rem] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
             <div class="bg-[#2e7d32] p-6 text-white flex justify-between items-center shrink-0">
-                <h3 class="font-bold flex items-center gap-2"><i data-lucide="edit-3"></i> දත්ත සහ බහු-කිලෝ වාර (Kilo Drops) සංස්කරණය</h3>
+                <h3 class="font-bold flex items-center gap-2"><i data-lucide="edit-3"></i> දත්ත සහ බහු-ලෝඩ් එකතු කිරීම් සංස්කරණය</h3>
                 <button onclick="closeModal()" class="text-2xl font-bold">&times;</button>
             </div>
             
@@ -317,32 +334,31 @@ $conn->close();
                         <div><span class="text-gray-500 block">කැපීමෙන් පසු ඉතිරිය:</span><span id="lblRemainingDebt" class="font-black text-red-600 text-sm">Rs. 0.00</span></div>
                     </div>
 
-                    <!-- 💡 DYNAMIC KILO DROPS SECTION (වාර ගණනට කිලෝ ඇතුළත් කිරීම) -->
+                    <!-- KILO DROPS SECTION -->
                     <div class="bg-amber-50/60 p-5 rounded-3xl border border-amber-200/80 space-y-3">
                         <div class="flex justify-between items-center">
                             <span class="text-xs font-black text-amber-900 uppercase flex items-center gap-1"><i data-lucide="scale" class="w-4 h-4"></i> වාර අනුව කිලෝ එකතු කිරීම (Kilo Drops)</span>
                             <button type="button" onclick="addKiloDropField('', 0)" class="bg-amber-600 text-white font-black text-xs px-3 py-1.5 rounded-xl hover:bg-amber-700 flex items-center gap-1">+ Add Drop</button>
                         </div>
-                        <div id="kiloDropsContainer" class="space-y-2">
-                            <!-- JavaScript මඟින් වාර මෙතනට එකතු වේ -->
-                        </div>
-                        <p class="text-[10px] text-amber-800 font-bold">* මෙතන දාන වාර වල එකතුව ස්වයංක්‍රීයවම පහත "මුළු කිලෝ (Kilo)" කොටුවට එකතු වේ.</p>
+                        <div id="kiloDropsContainer" class="space-y-2"></div>
                     </div>
 
-                    <!-- COMBINE TICKBOX SECTION -->
-                    <div class="bg-blue-50 p-4 rounded-2xl border border-blue-100 space-y-3">
-                        <label class="flex items-center gap-2 cursor-pointer font-bold text-xs text-blue-800">
+                    <!-- MULTIPLE COMBINE CHECKBOXES SECTION -->
+                    <div class="bg-blue-50 p-5 rounded-3xl border border-blue-200 space-y-3">
+                        <label class="flex items-center gap-2 cursor-pointer font-black text-xs text-blue-900 uppercase">
                             <input type="checkbox" id="chkCombine" name="chkCombine" onchange="toggleCombineSection()" class="w-4 h-4 rounded">
-                            තවත් ලෝඩ් එකක් සමඟ එකතු කරන්න (Combine Load)
+                            තවත් ලෝඩ් කිහිපයක් එකතු කරන්න (Combine Multiple Loads)
                         </label>
-                        <div id="combineDropdownArea" class="hidden">
-                            <select id="editMergeWith" name="editMergeWith" onchange="previewCombineData()" class="w-full border p-3 rounded-xl bg-white font-semibold text-sm"></select>
+                        
+                        <div id="combineDropdownArea" class="hidden bg-white p-3 rounded-2xl border border-blue-100 space-y-2 max-h-40 overflow-y-auto">
+                            <span class="text-[10px] font-bold text-gray-400 block uppercase">එකතු කිරීමට කැමති ලෝඩ් තෝරන්න (Select Pending Loads):</span>
+                            <div id="checkboxListContainer" class="space-y-2"></div>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-2 gap-4">
                         <div class="col-span-2">
-                            <label class="text-[10px] font-bold text-gray-400 uppercase">මුළු කිලෝ (Kilo) - [Total Sum]</label>
+                            <label class="text-[10px] font-bold text-gray-400 uppercase">මුළු කිලෝ (Kilo) - [Total Combined Sum]</label>
                             <input type="number" step="0.01" id="editKilo" name="editKilo" oninput="updateEditPreview()" class="w-full border p-3 rounded-xl font-black bg-gray-50 text-green-800 text-lg" readonly>
                         </div>
                         <div>
@@ -355,7 +371,7 @@ $conn->close();
                         </div>
                         <div>
                             <label class="text-[10px] font-bold text-gray-400 uppercase">සාමාන්‍ය ණය (Due Money)</label>
-                            <input type="number" step="0.01" id="editDebt" name="editDebt" oninput="updateEditPreview()" class="w-full border p-3 rounded-xl font-bold">
+                            <input type="number" step="0.01" id="editDebt" name="editDebt" oninput="updateEditPreview()" class="w-full border p-3 rounded-xl font-bold" readonly>
                         </div>
                         <div>
                             <label class="text-[10px] font-bold text-purple-600 uppercase">කපාහරින අමතර ණය</label>
@@ -392,7 +408,6 @@ $conn->close();
             <div><p class="font-bold">Load Number: <span id="p-loadno"></span></p></div>
         </div>
         
-        <!-- 💡 PRINT DROPS TIMELINE IN INVOICE TOO -->
         <div id="p-drops-section" class="mb-4 hidden text-[11px] bg-gray-50 p-3 rounded border border-gray-300">
             <p class="font-bold text-xs mb-1">Kilo Drop Timeline (ලැබුණු වාර විස්තරය):</p>
             <div id="p-drops-list" class="grid grid-cols-2 gap-2"></div>
@@ -432,13 +447,11 @@ $conn->close();
             if (confirm("තත්ත්වය වෙනස් කරන්නද?")) { window.location.href = `reports.php?toggle_status=${id}&current_status=${currentStatus}`; }
         }
 
-        // 💡 Function to Expand/Collapse Drops Row
         function toggleDropRow(id) {
             let row = document.getElementById(`dropRow-${id}`);
             row.classList.toggle('hidden');
         }
 
-        // 💡 Dynamically add Kilo Drop Input Fields inside Modal
         function addKiloDropField(dateVal = '', kiloVal = 0) {
             let container = document.getElementById('kiloDropsContainer');
             let div = document.createElement('div');
@@ -446,49 +459,49 @@ $conn->close();
             
             div.innerHTML = `
                 <input type="date" name="drop_dates[]" value="${dateVal}" class="border p-2 rounded-lg text-xs font-semibold text-gray-700 flex-1">
-                <input type="number" step="0.01" name="drop_kilos[]" value="${kiloVal}" oninput="calculateDropsSum()" class="drop-kilo-input border p-2 rounded-lg text-xs font-bold text-amber-900 w-32 text-right" placeholder="Kilo Amount">
-                <button type="button" onclick="this.parentElement.remove(); calculateDropsSum();" class="text-red-500 hover:text-red-700 p-1 font-black text-sm">&times;</button>
+                <input type="number" step="0.01" name="drop_kilos[]" value="${kiloVal}" oninput="calculateCombinedTotals()" class="drop-kilo-input border p-2 rounded-lg text-xs font-bold text-amber-900 w-32 text-right" placeholder="Kilo Amount">
+                <button type="button" onclick="this.parentElement.remove(); calculateCombinedTotals();" class="text-red-500 hover:text-red-700 p-1 font-black text-sm">&times;</button>
             `;
             container.appendChild(div);
         }
 
-        // 💡 Auto Sum up all drops and fill the primary Kilo field
-        function calculateDropsSum() {
-            let inputs = document.querySelectorAll('.drop-kilo-input');
-            let total = 0;
-            inputs.forEach(inp => {
-                total += parseFloat(inp.value) || 0;
+        function calculateCombinedTotals() {
+            let dropInputs = document.querySelectorAll('.drop-kilo-input');
+            let baseKilo = 0;
+            dropInputs.forEach(inp => { baseKilo += parseFloat(inp.value) || 0; });
+            
+            if(dropInputs.length === 0) { baseKilo = currentItemOriginalKilo; }
+
+            let checkboxes = document.querySelectorAll('.merge-checkbox:checked');
+            let extraKilo = 0;
+            let extraDebt = 0;
+            
+            checkboxes.forEach(cb => {
+                extraKilo += parseFloat(cb.dataset.kilo) || 0;
+                extraDebt += parseFloat(cb.dataset.due) || 0;
             });
-            // එකතුව ප්‍රධාන Kilo Input එකට දානවා (එතකොට පරණ විදිහටම Calculate වෙනවා)
-            if(inputs.length > 0) {
-                document.getElementById('editKilo').value = total.toFixed(2);
-            } else {
-                document.getElementById('editKilo').value = currentItemOriginalKilo;
-            }
+
+            document.getElementById('editKilo').value = (baseKilo + extraKilo).toFixed(2);
+            document.getElementById('editDebt').value = (currentItemOriginalDebt + extraDebt).toFixed(2);
+            
             updateEditPreview();
         }
 
         function openEdit(item, fullList) {
             document.getElementById('editIndex').value = item.id;
             document.getElementById('editBuyerId').value = item.buyer_id;
-            
-            // Clear prior drop fields
             document.getElementById('kiloDropsContainer').innerHTML = "";
             
-            // Populating Existing Drops from data row
             if(item.drops && item.drops.length > 0) {
-                item.drops.forEach(dr => {
-                    addKiloDropField(dr.drop_date, dr.kilo);
-                });
+                item.drops.forEach(dr => { addKiloDropField(dr.drop_date, dr.kilo); });
             }
 
             currentItemOriginalKilo = parseFloat(item.kilo) || 0;
+            currentItemOriginalDebt = parseFloat(item.due_money) || 0;
+            
             document.getElementById('editKilo').value = currentItemOriginalKilo;
-
             document.getElementById('editPrice').value = item.price;
             document.getElementById('editScale').value = item.scale_fee;
-            
-            currentItemOriginalDebt = parseFloat(item.due_money) || 0;
             document.getElementById('editDebt').value = currentItemOriginalDebt;
 
             let current_saved_deduction = parseFloat(item.extra_naya) || 0;
@@ -498,17 +511,29 @@ $conn->close();
             document.getElementById('chkCombine').checked = false;
             document.getElementById('combineDropdownArea').classList.add('hidden');
             
-            let dropdown = document.getElementById('editMergeWith');
-            dropdown.innerHTML = '<option value="">-- ලෝඩ් එක තෝරන්න --</option>';
+            let cbContainer = document.getElementById('checkboxListContainer');
+            cbContainer.innerHTML = '';
             
+            let hasPendingLoads = false;
             fullList.forEach(obj => {
-                if (obj.buyer_id === item.buyer_id && obj.id !== item.id && !obj.merged_with) {
-                    let opt = document.createElement('option');
-                    opt.value = obj.id; opt.dataset.kilo = obj.kilo; opt.dataset.due = obj.due_money;
-                    opt.innerText = `Load: ${obj.load_number} (${obj.received_date}) - ${obj.kilo} KG / Debt: Rs.${obj.due_money}`;
-                    dropdown.appendChild(opt);
+                if (obj.buyer_id === item.buyer_id && obj.id !== item.id && !obj.merged_with && obj.status === 'Pending') {
+                    hasPendingLoads = true;
+                    let div = document.createElement('div');
+                    div.className = "flex items-center gap-3 p-2 bg-gray-50 rounded-xl border border-gray-100 hover:bg-blue-50/50 transition";
+                    div.innerHTML = `
+                        <input type="checkbox" name="merge_targets[]" value="${obj.id}" data-kilo="${obj.kilo}" data-due="${obj.due_money}" onchange="calculateCombinedTotals()" class="merge-checkbox w-4 h-4 text-blue-600 rounded">
+                        <label class="text-xs font-semibold text-gray-700 cursor-pointer flex-1">
+                            📦 <b>Load No: ${obj.load_number}</b> (${obj.received_date}) <br>
+                            <span class="text-[11px] text-green-700 font-bold">${obj.kilo} KG</span> | <span class="text-[11px] text-red-500 font-bold">Debt: Rs.${parseFloat(obj.due_money).toFixed(2)}</span>
+                        </label>
+                    `;
+                    cbContainer.appendChild(div);
                 }
             });
+
+            if(!hasPendingLoads) {
+                cbContainer.innerHTML = '<p class="text-xs text-gray-400 font-semibold italic p-2">එකතු කිරීමට වෙනත් පෙන්ඩින් ලෝඩ් නැත.</p>';
+            }
 
             fetch(`get_buyer_debt.php?buyer_id=${item.buyer_id}`)
                 .then(res => res.json())
@@ -525,26 +550,12 @@ $conn->close();
             let isChecked = document.getElementById('chkCombine').checked;
             let area = document.getElementById('combineDropdownArea');
             if (isChecked) { area.classList.remove('hidden'); } 
-            else { area.classList.add('hidden'); document.getElementById('editMergeWith').value = ""; calculateDropsSum(); }
-        }
-
-        function previewCombineData() {
-            let select = document.getElementById('editMergeWith');
-            let selectedOpt = select.options[select.selectedIndex];
-            
-            if (selectedOpt && selectedOpt.value !== "") {
-                let targetKilo = parseFloat(selectedOpt.dataset.kilo) || 0;
-                let targetDue = parseFloat(selectedOpt.dataset.due) || 0;
-                
-                // Drops වල එකතුවට තව එකක් Combine කරනවා නම් ඒකත් එකතු කරයි
-                let currentBase = parseFloat(document.getElementById('editKilo').value) || currentItemOriginalKilo;
-                document.getElementById('editKilo').value = (currentBase + targetKilo).toFixed(2);
-                document.getElementById('editDebt').value = (currentItemOriginalDebt + targetDue).toFixed(2);
-            } else {
-                calculateDropsSum();
-                document.getElementById('editDebt').value = currentItemOriginalDebt;
+            else { 
+                area.classList.add('hidden'); 
+                document.querySelectorAll('.merge-checkbox').forEach(cb => cb.checked = false);
+                currentItemOriginalDebt = parseFloat(<?php echo isset($item['due_money']) ? $item['due_money'] : 0; ?>) || currentItemOriginalDebt;
+                calculateCombinedTotals(); 
             }
-            updateEditPreview();
         }
 
         function updateEditPreview() {
@@ -583,7 +594,6 @@ $conn->close();
             document.getElementById('p-extra-naya').innerText = "Rs. " + exNaya.toFixed(2);
             document.getElementById('p-net').innerText = "Rs. " + net.toFixed(2);
 
-            // Invoice එකටත් Drops විස්තර වෙන වෙනම වැටීම
             let dSec = document.getElementById('p-drops-section');
             let dList = document.getElementById('p-drops-list');
             dList.innerHTML = "";
