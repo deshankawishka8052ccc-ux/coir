@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+    <meta charset="UTF-8">
+    <title>Sehansa Coir - Print Bill</title>
+    <style>
+        /* මුද්‍රණය සඳහා වන විශේෂ සැකසුම් */
+        @media print {
+            body { background: white; padding: 0; }
+            .no-print { display: none; }
+            .print-container { border: none !important; box-shadow: none !important; }
+        }
+
+        body { font-family: 'Segoe UI', Arial, sans-serif; background-color: #f0f0f0; padding: 40px; }
+        
+        .print-container {
+            background: white;
+            width: 210mm; /* A4 Width */
+            min-height: 148mm; /* A5 Height */
+            margin: 0 auto;
+            padding: 30px;
+            border: 1px solid #ddd;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+
+        .header { display: flex; justify-content: space-between; border-bottom: 4px solid #5d4037; padding-bottom: 15px; margin-bottom: 25px; }
+        .biz-info h1 { margin: 0; color: #5d4037; font-size: 28pt; font-weight: 900; }
+        .biz-info p { margin: 2px 0; font-size: 10pt; color: #666; }
+        .inv-label { text-align: right; }
+        .inv-label h2 { margin: 0; color: #2e7d32; font-size: 22pt; font-weight: 900; }
+
+        .details-grid { display: flex; justify-content: space-between; margin-bottom: 30px; }
+        .detail-box { width: 48%; }
+        .detail-box table { width: 100%; border-collapse: collapse; }
+        .detail-box td { padding: 4px 0; font-size: 11pt; }
+        .label { font-weight: bold; color: #5d4037; width: 100px; }
+
+        .item-table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+        .item-table th { background: #5d4037; color: white; padding: 12px; text-align: left; font-size: 11pt; }
+        .item-table td { padding: 12px; border: 1px solid #eee; font-size: 11pt; }
+
+        .summary-container { display: flex; justify-content: flex-end; }
+        .summary-box { width: 300px; }
+        .summary-box table { width: 100%; border-collapse: collapse; }
+        .summary-box td { padding: 8px; font-size: 11pt; }
+        .total-row { background: #e8f5e9; color: #2e7d32; font-weight: 900; font-size: 14pt !important; border-top: 2px solid #2e7d32; }
+
+        .footer { margin-top: 50px; display: flex; justify-content: space-between; align-items: flex-end; }
+        .signature { border-top: 1px dashed #333; width: 200px; text-align: center; padding-top: 10px; font-size: 10pt; font-weight: bold; }
+        
+        .btn-print { 
+            display: block; width: 200px; margin: 0 auto 20px; padding: 15px; 
+            background: #2e7d32; color: white; border: none; border-radius: 10px; 
+            font-weight: bold; cursor: pointer; font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+
+    <button class="btn-print no-print" onclick="window.print()">Print This Invoice</button>
+
+    <div class="print-container">
+        <div class="header">
+            <div class="biz-info">
+                <h1>SEHANSA COIR</h1>
+                <p>High Quality Coconut Coir Fiber & Substrates</p>
+                <p>Matale, Sri Lanka | 07x xxx xxxx</p>
+            </div>
+            <div class="inv-label">
+                <h2>INVOICE</h2>
+                <p style="font-weight: bold; color: #555;">#INV-001</p>
+            </div>
+        </div>
+
+        <div class="details-grid">
+            <div class="detail-box">
+                <table>
+                    <tr><td class="label">Buyer:</td><td>DESHAN COIR BUYER</td></tr>
+                    <tr><td class="label">Location:</td><td>Matale South</td></tr>
+                </table>
+            </div>
+            <div class="detail-box">
+                <table>
+                    <tr><td class="label">Date:</td><td>2026-05-15</td></tr>
+                    <tr><td class="label">Load No:</td><td>D001</td></tr>
+                </table>
+            </div>
+        </div>
+
+        <table class="item-table">
+            <thead>
+                <tr>
+                    <th>Description</th>
+                    <th style="text-align: center;">Weight (KG)</th>
+                    <th style="text-align: right;">Rate (Rs)</th>
+                    <th style="text-align: right;">Amount (Rs)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Coconut Coir Fiber Load</td>
+                    <td style="text-align: center;">1,500.00</td>
+                    <td style="text-align: right;">95.00</td>
+                    <td style="text-align: right;">142,500.00</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <div class="summary-container">
+            <div class="summary-box">
+                <table>
+                    <tr>
+                        <td>Gross Amount</td>
+                        <td style="text-align: right;">142,500.00</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #d32f2f;">Debt Deduction (-)</td>
+                        <td style="text-align: right; color: #d32f2f;">25,000.00</td>
+                    </tr>
+                    <tr>
+                        <td style="color: #f57c00;">Scale Fee (-)</td>
+                        <td style="text-align: right; color: #f57c00;">600.00</td>
+                    </tr>
+                    <tr class="total-row">
+                        <td>NET PAID (RS)</td>
+                        <td style="text-align: right;">116,900.00</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <div class="footer">
+            <div style="font-size: 9pt; color: #888;">
+                * This is a computer generated invoice.<br>
+                Thank you for your business!
+            </div>
+            <div class="signature">
+                Authorized Signature
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>
