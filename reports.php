@@ -8,7 +8,7 @@ if (!isset($_SESSION['admin_logged_in']) || $_SESSION['admin_logged_in'] !== tru
 $host = "localhost";
 $username = "root";
 $password = "";
-$dbname = "sehansa_coir"; //
+$dbname = "sehansa_coir"; 
 
 $conn = new mysqli($host, $username, $password, $dbname);
 if ($conn->connect_error) {
@@ -61,27 +61,25 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
     $tx_id = intval($_POST['editIndex']);
     $buyer_id = $_POST['editBuyerId'];
     $kilo = floatval($_POST['editKilo']);
-    $price = floatval($_POST['editPrice']);
+    $price = floatval($_POST['editPrice']); // Fallback rate remains
     $scale = floatval($_POST['editScale']);
     $debt = floatval($_POST['editDebt']); 
     $extra_naya = floatval($_POST['editExtraNaya']);
     $status = $_POST['editStatus'];
     $paid_date_query = ($status == 'Paid') ? "IFNULL(paid_date, CURDATE())" : "NULL";
 
-    // 1. Kilo Drops Reset & Insert (With custom price per drop)
     $conn->query("DELETE FROM load_drops WHERE transaction_id = $tx_id");
     if (isset($_POST['drop_kilos']) && is_array($_POST['drop_kilos'])) {
         $drop_dates = $_POST['drop_dates'];
         $drop_kilos = $_POST['drop_kilos'];
-        $drop_prices = $_POST['drop_prices']; // 👈 අලුතින් එකතු වූ Drop Prices array එක
+        $drop_prices = $_POST['drop_prices']; 
         
         for ($i = 0; $i < count($drop_kilos); $i++) {
             $d_date = !empty($drop_dates[$i]) ? $drop_dates[$i] : date('Y-m-d');
             $d_kilo = floatval($drop_kilos[$i]);
-            $d_price = floatval($drop_prices[$i]); // 👈 අදාළ පේළියේ මිල ගණන ගන්නවා
+            $d_price = floatval($drop_prices[$i]); 
             
             if ($d_kilo > 0) {
-                // 📝 Database එකේ load_drops table එකට price එකත් සේව් කරනවා
                 $stmt_drop = $conn->prepare("INSERT INTO load_drops (transaction_id, drop_date, kilo, price) VALUES (?, ?, ?, ?)");
                 $stmt_drop->bind_param("isdd", $tx_id, $d_date, $d_kilo, $d_price);
                 $stmt_drop->execute();
@@ -90,7 +88,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
         }
     }
 
-    // 2. Multiple Combine Logic
     if (isset($_POST['chkCombine']) && isset($_POST['merge_targets']) && is_array($_POST['merge_targets'])) {
         foreach ($_POST['merge_targets'] as $target_id) {
             $t_id = intval($target_id);
@@ -105,13 +102,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
         }
     }
 
-    // 3. Main Transaction Update
     $stmt = $conn->prepare("UPDATE transactions SET kilo = ?, price = ?, scale_fee = ?, due_money = ?, extra_naya = ?, status = ?, paid_date = $paid_date_query WHERE id = ?");
     $stmt->bind_param("ddddssi", $kilo, $price, $scale, $debt, $extra_naya, $status, $tx_id);
     $stmt->execute();
     $stmt->close();
 
-    // 4. Ledger Update
     $conn->query("DELETE FROM buyer_advances WHERE transaction_id = $tx_id AND type = 'Deduction'");
     if ($extra_naya > 0) {
         $desc = "බිල් අංක INV-" . $tx_id . " මඟින් අමතර ණය කපාහැරීම";
@@ -128,7 +123,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_record'])) {
 
 $selectedBuyer = isset($_GET['buyer_filter']) ? $_GET['buyer_filter'] : 'ALL';
 
-// Statistics Calculation
 $statQuery = "SELECT id, kilo, price, due_money, status, scale_fee, extra_naya FROM transactions";
 if ($selectedBuyer !== 'ALL') {
     $statQuery .= " WHERE buyer_id = '" . $conn->real_escape_string($selectedBuyer) . "'";
@@ -144,7 +138,6 @@ while ($st = $statResult->fetch_assoc()) {
         $pendingLoads++;
     }
     
-    // 💡 මෙතනදී drops තියෙනවා නම් ඒවයේ වෙන වෙනම අගයන් එකතු කරලා Net Paid එක හදනවා
     $this_tx_id = $st['id'];
     $dropSumRes = $conn->query("SELECT SUM(kilo * price) AS drop_total FROM load_drops WHERE transaction_id = $this_tx_id");
     $dropSumRow = $dropSumRes->fetch_assoc();
@@ -208,10 +201,34 @@ $conn->close();
         .modal-scrollbar::-webkit-scrollbar { width: 6px; }
         .modal-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; }
         .modal-scrollbar::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 10px; }
+        
+        /* 🖨️ HIGH FIDELITY THERMAL PRINTER (80mm) OPTIMIZATION CSS MATRIX */
         @media print { 
-            body * { visibility: hidden; } 
-            #printInvoiceArea, #printInvoiceArea * { visibility: visible; } 
-            #printInvoiceArea { position: absolute; left: 0; top: 0; width: 100%; background: white; color: black; } 
+            @page {
+                size: 80mm auto; 
+                margin: 0mm;    
+            }
+            body * { 
+                visibility: hidden; 
+            } 
+            #printInvoiceArea, #printInvoiceArea * { 
+                visibility: visible; 
+            } 
+            #printInvoiceArea { 
+                position: absolute; 
+                left: 0; 
+                top: 0; 
+                width: 74mm; 
+                padding: 2mm 2mm 10mm 2mm; 
+                background: white; 
+                color: black; 
+                font-family: 'Courier New', Courier, monospace; 
+                box-sizing: border-box;
+            }
+            html, body {
+                background: #fff;
+                margin: 0;
+            }
         }
     </style>
 </head>
@@ -320,7 +337,6 @@ $conn->close();
                     </thead>
                     <tbody class="text-sm">
                         <?php foreach($transactionsList as $item): 
-                            // 💡 Drop List එකේ values තියෙනවා නම් ඒවයේ එකතුව Gross Value එක විදිහට ගන්නවා
                             $loadValue = 0;
                             if (!empty($item['drops'])) {
                                 foreach($item['drops'] as $dr) {
@@ -420,8 +436,8 @@ $conn->close();
                 <div class="p-8 space-y-6">
                     <input type="hidden" id="editIndex" name="editIndex">
                     <input type="hidden" id="editBuyerId" name="editBuyerId">
+                    <input type="hidden" id="editPrice" name="editPrice" value="0"> <!-- Invisible Fallback Holder -->
                     
-                    <!-- Debt Ledger Monitor Plate -->
                     <div class="bg-purple-50 p-4 rounded-2xl border border-purple-100 grid grid-cols-2 gap-4 text-xs shadow-sm">
                         <div class="border-r border-purple-200/60">
                             <span class="text-gray-500 block font-semibold">මුළු අමතර ණය ඉතිරිය:</span>
@@ -433,18 +449,16 @@ $conn->close();
                         </div>
                     </div>
 
-                    <!-- KILO DROPS SECTION WORKSPACE (UPDATED MATRIX WITH PRICE & AUTO CALCULATED VALUES) -->
                     <div class="bg-amber-50/60 p-5 rounded-3xl border border-amber-200/80 space-y-3 shadow-inner">
                         <div class="flex justify-between items-center">
                             <span class="text-xs font-black text-amber-900 uppercase flex items-center gap-1">
                                 <i data-lucide="layers" class="w-4 h-4 text-amber-700"></i> වාර අනුව කිලෝ එකතු කිරීම (Kilo Drops Matrix)
                             </span>
-                            <button type="button" onclick="addKiloDropField('', 0, parseFloat(document.getElementById('editPrice').value) || 0)" class="bg-amber-600 text-white font-black text-xs px-3 py-1.5 rounded-xl hover:bg-amber-700 transition flex items-center gap-1 shadow-sm">+ Add Drop</button>
+                            <button type="button" onclick="addKiloDropField('', 0, 0)" class="bg-amber-600 text-white font-black text-xs px-3 py-1.5 rounded-xl hover:bg-amber-700 transition flex items-center gap-1 shadow-sm">+ Add Drop</button>
                         </div>
                         <div id="kiloDropsContainer" class="space-y-1"></div>
                     </div>
 
-                    <!-- MULTIPLE COMBINE CHECKBOXES ARCHITECTURE -->
                     <div class="bg-blue-50 p-5 rounded-3xl border border-blue-200 space-y-3 shadow-inner">
                         <label class="flex items-center gap-2.5 cursor-pointer font-black text-xs text-blue-900 uppercase">
                             <input type="checkbox" id="chkCombine" name="chkCombine" onchange="toggleCombineSection()" class="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
@@ -457,15 +471,10 @@ $conn->close();
                         </div>
                     </div>
 
-                    <!-- Standard Fields Layout Grid -->
                     <div class="grid grid-cols-2 gap-4">
                         <div class="col-span-2">
                             <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">මුළු කිලෝ ගණන (Total Combined KG Sum)</label>
                             <input type="number" step="0.01" id="editKilo" name="editKilo" class="w-full border-2 border-gray-200 p-3 rounded-xl font-black bg-gray-50 text-green-800 text-lg outline-none" readonly>
-                        </div>
-                        <div>
-                            <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">මූලික මිල (Base Price - For Fallback)</label>
-                            <input type="number" step="0.01" id="editPrice" name="editPrice" oninput="calculateCombinedTotals()" class="w-full border-2 border-gray-200 p-3 rounded-xl font-bold text-gray-800 outline-none focus:border-green-600 transition">
                         </div>
                         <div>
                             <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">කිරුම් කුලිය (Scale Fee)</label>
@@ -475,7 +484,7 @@ $conn->close();
                             <label class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">සාමාන්‍ය ණය (Due Money)</label>
                             <input type="number" step="0.01" id="editDebt" name="editDebt" class="w-full border-2 border-gray-200 p-3 rounded-xl font-black bg-gray-50 text-gray-700 outline-none" readonly>
                         </div>
-                        <div>
+                        <div class="col-span-2">
                             <label class="text-[10px] font-bold text-purple-600 uppercase tracking-wider block mb-1.5">කපාහරින අමතර ණය</label>
                             <input type="number" step="0.01" id="editExtraNaya" name="editExtraNaya" oninput="calculateCombinedTotals()" class="w-full border-2 border-purple-300 p-3 rounded-xl font-black text-purple-700 bg-purple-50 outline-none focus:border-purple-600 transition">
                         </div>
@@ -499,63 +508,73 @@ $conn->close();
         </div>
     </div>
 
-    <!-- HIGH FIDELITY PRINT INVOICE GENERATOR CONTAINER -->
-    <div id="printInvoiceArea" class="hidden p-12 bg-white text-black border border-black/10">
-        <div class="text-center border-b border-gray-300 pb-5 mb-6">
-            <h2 class="text-3xl font-black uppercase tracking-widest text-gray-900">SEHANSA COIR</h2>
-            <p class="text-xs font-bold text-gray-500 mt-1 uppercase tracking-wide">Coir Pith & Coconut Shell Processing System | Tel: 0778378758</p>
-        </div>
-        <div class="grid grid-cols-2 gap-y-2.5 text-xs border-b border-gray-200 pb-5 mb-6">
-            <div><p class="text-gray-500">Invoice Number: <span id="p-inv" class="font-black text-black"></span></p></div>
-            <div class="text-right"><p class="text-gray-500">Transaction Date: <span id="p-date" class="font-bold text-black"></span></p></div>
-            <div><p class="text-gray-500">Purchaser Client: <span id="p-bname" class="font-black text-black uppercase"></span></p></div>
-            <div class="text-right"><p class="text-gray-500">Vehicle Load ID: <span id="p-loadno" class="font-bold text-black"></span></p></div>
+    <!-- 🌟 THERMAL POS PRINTER RE-ARCHITECTED INVOICE RECEIPT CONTAINER 🌟 -->
+    <div id="printInvoiceArea" class="hidden text-black">
+        <div style="text-align: center; border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 6px;">
+            <h2 style="font-size: 16px; font-weight: 900; margin: 0; letter-spacing: 1px;">SEHANSA COIR</h2>
+            <p style="font-size: 9px; font-weight: bold; margin: 2px 0 0 0; text-transform: uppercase;">Coir Pith & Shell Processing</p>
+            <p style="font-size: 9px; margin: 1px 0 0 0;">Tel: 0778378758</p>
         </div>
         
-        <div id="p-drops-section" class="mb-5 hidden text-[11px] bg-gray-50 p-4 rounded-xl border border-gray-200">
-            <p class="font-black text-gray-800 mb-2 uppercase tracking-wide text-xs">Kilo Drop Summary Breakdown (ලැබුණු වාර විස්තරය):</p>
-            <div id="p-drops-list" class="grid grid-cols-2 gap-3 font-medium"></div>
+        <div style="font-size: 10px; line-height: 1.3; border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 6px;">
+            <div style="display: flex; justify-content: space-between;">
+                <span>Bill ID: <b id="p-inv"></b></span>
+                <span id="p-date" style="font-weight: bold;"></span>
+            </div>
+            <div style="margin-top: 2px;">
+                <span>Buyer: <b id="p-bname"></b></span>
+            </div>
+            <div style="margin-top: 2px;">
+                <span>Vehicle/Load ID: <b id="p-loadno"></b></span>
+            </div>
+        </div>
+        
+        <!-- Drops Timeline Breakdown Plate for Receipt -->
+        <div id="p-drops-section" style="margin-bottom: 6px; font-size: 9px; background: #f9f9f9; padding: 4px; border: 1px solid #ddd; border-radius: 4px; hidden">
+            <p style="font-weight: bold; margin: 0 0 3px 0; text-transform: uppercase; font-size: 9px;">Kilo Drops Breakdown:</p>
+            <div id="p-drops-list" style="display: flex; flex-direction: column; gap: 2px;"></div>
         </div>
 
-        <table class="w-full text-left border border-gray-300 text-xs rounded-xl overflow-hidden">
+        <!-- Tight-fitted Content Ledger Table for 80mm Roll -->
+        <table style="w-full text-left; font-size: 10px; border-collapse: collapse; width: 100%;">
             <thead>
-                <tr class="bg-gray-100/80 border-b border-gray-300 text-gray-700">
-                    <th class="p-3.5 font-bold uppercase tracking-wider">Item Transaction Ledger Specification</th>
-                    <th class="p-3.5 font-bold text-right uppercase tracking-wider">Financial Value Amount</th>
+                <tr style="border-bottom: 1px solid #000; font-weight: bold;">
+                    <th style="padding: 3px 0; text-align: left;">Description</th>
+                    <th style="padding: 3px 0; text-align: right;">Amount</th>
                 </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200">
+            <tbody style="line-height: 1.4;">
                 <tr>
-                    <td class="p-3.5 text-gray-600 font-medium">Buying Rate Matrix (Price Per 1 KG)</td>
-                    <td class="p-3.5 text-right font-bold text-gray-900" id="p-rate"></td>
+                    <td style="padding: 3px 0; color: #333;">Total Qty (<span id="p-qty" style="font-weight: bold;"></span>)</td>
+                    <td style="padding: 3px 0; text-align: right; font-weight: bold;" id="p-total"></td>
                 </tr>
                 <tr>
-                    <td class="p-3.5 text-gray-600 font-medium">Total Accumulated Mass (Quantity Value: <span id="p-qty" class="font-black text-black"></span>)</td>
-                    <td class="p-3.5 text-right font-semibold text-gray-900" id="p-total"></td>
+                    <td style="padding: 3px 0; color: #555;">Scale Fee (-)</td>
+                    <td style="padding: 3px 0; text-align: right;" id="p-scale"></td>
                 </tr>
                 <tr>
-                    <td class="p-3.5 text-gray-500">Operation Scale Platform Service Fee (-)</td>
-                    <td class="p-3.5 text-right text-gray-700" id="p-scale"></td>
+                    <td style="padding: 3px 0; color: #555;">Due Money Deduction (-)</td>
+                    <td style="padding: 3px 0; text-align: right; color: red;" id="p-debt"></td>
                 </tr>
                 <tr>
-                    <td class="p-3.5 text-gray-500">Outstanding Buyer Arrears / Statement Due Money (-)</td>
-                    <td class="p-3.5 text-right text-red-600 font-semibold" id="p-debt"></td>
+                    <td style="padding: 3px 0; color: #555;">Extra Naya Settlement (-)</td>
+                    <td style="padding: 3px 0; text-align: right; color: purple; font-weight: bold;" id="p-extra-naya"></td>
                 </tr>
-                <tr>
-                    <td class="p-3.5 text-purple-700 font-semibold bg-purple-50/20">Extra Naya Deducted Advanced Settlement (-)</td>
-                    <td class="p-3.5 text-right font-bold text-purple-700 bg-purple-50/20" id="p-extra-naya"></td>
-                </tr>
-                <tr class="bg-gray-50/80 text-sm font-black">
-                    <td class="p-4 text-gray-900 uppercase tracking-wide border-t-2 border-gray-400">Total Net Disbursed Paid Amount:</td>
-                    <td class="p-4 text-right text-green-700 border-t-2 border-gray-400 text-base" id="p-net"></td>
+                <tr style="border-top: 1px dashed #000; font-size: 11px; font-weight: 900;">
+                    <td style="padding: 5px 0; text-transform: uppercase;">Net Paid Sum:</td>
+                    <td style="padding: 5px 0; text-align: right; font-size: 12px;" id="p-net"></td>
                 </tr>
             </tbody>
         </table>
         
-        <footer class="mt-16 grid grid-cols-2 text-center text-xs text-gray-400 font-medium">
-            <div class="border-t border-dashed w-48 mx-auto pt-2 mt-8">Prepared By</div>
-            <div class="border-t border-dashed w-48 mx-auto pt-2 mt-8">Authorized Signature</div>
-        </footer>
+        <div style="margin-top: 25px; display: flex; justify-content: space-between; text-align: center; font-size: 9px;">
+            <div style="border-top: 1px dotted #000; width: 32mm; pt-1; margin-top: 15px;">Prepared By</div>
+            <div style="border-top: 1px dotted #000; width: 32mm; pt-1; margin-top: 15px;">Verified Op</div>
+        </div>
+        
+        <div style="text-align: center; font-size: 8px; color: #666; margin-top: 15px; font-weight: bold; text-transform: uppercase;">
+            Thank You! Come Again.
+        </div>
     </div>
 
     <!-- CORE JAVASCRIPT OBJECT CONTROLLER LOGIC ENGINE -->
@@ -586,7 +605,6 @@ $conn->close();
             row.classList.toggle('hidden');
         }
 
-        // 📊 අලුත් කරන ලද Kilo Drops Row Generator Function එක (fields 4ක් සහිතයි)
         function addKiloDropField(dateVal = '', kiloVal = 0, priceVal = 0) {
             let container = document.getElementById('kiloDropsContainer');
             let div = document.createElement('div');
@@ -615,7 +633,6 @@ $conn->close();
             calculateCombinedTotals();
         }
 
-        // 💰 Auto Calculations සිදුවන ප්‍රධාන මධ්‍යස්ථානය
         function calculateCombinedTotals() {
             let rows = document.querySelectorAll('.drop-row');
             let baseKilo = 0;
@@ -629,7 +646,6 @@ $conn->close();
                 let kilo = parseFloat(kiloInput.value) || 0;
                 let price = parseFloat(priceInput.value) || 0;
                 
-                // පේළියේ ගුණ කිරීම සිදු කිරීම (KG × Price)
                 let rowValue = kilo * price;
                 valueOutput.value = rowValue.toFixed(2);
 
@@ -650,6 +666,7 @@ $conn->close();
                 extraDebt += parseFloat(cb.dataset.due) || 0;
             });
 
+            // මුළු කිලෝ ගණනට Drops වල එකතුව Auto එකතු වේ.
             document.getElementById('editKilo').value = (baseKilo + extraKilo).toFixed(2);
             document.getElementById('editDebt').value = (currentItemOriginalDebt + extraDebt).toFixed(2);
             
@@ -674,11 +691,13 @@ $conn->close();
             document.getElementById('editExtraNaya').value = current_saved_deduction;
             document.getElementById('editStatus').value = item.status;
 
-            // Database එකෙන් එන පරණ Drops ලෝඩ් කිරීම
             if (item.drops && item.drops.length > 0) {
                 item.drops.forEach(dr => { 
                     addKiloDropField(dr.drop_date, dr.kilo, dr.price || item.price); 
                 });
+            } else {
+                // කිසිම Drop එකක් නැත්නම් Default එකක් add කරනවා පහසුවට
+                addKiloDropField('', currentItemOriginalKilo, item.price);
             }
 
             document.getElementById('chkCombine').checked = false;
@@ -732,7 +751,6 @@ $conn->close();
             }
         }
 
-        // Live Preview Interface Output
         function updateEditPreview(totalDropsValue = 0) {
             let k = parseFloat(document.getElementById('editKilo').value) || 0;
             let p = parseFloat(document.getElementById('editPrice').value) || 0;
@@ -745,7 +763,6 @@ $conn->close();
                 document.getElementById('editExtraNaya').value = ex; 
             }
 
-            // Drops තියෙනවා නම් ඒවයේ එකතුව ගන්නවා, නැත්නම් Fallback එක විදිහට k * p කරනවා
             let finalGrossValue = (totalDropsValue > 0) ? totalDropsValue : (k * p);
 
             let net = finalGrossValue - s - d - ex;
@@ -768,15 +785,15 @@ $conn->close();
             dList.innerHTML = "";
             
             if (item.drops && item.drops.length > 0) {
-                dSec.classList.remove('hidden');
+                dSec.style.display = 'block'; 
                 item.drops.forEach(dr => {
                     let dr_p = parseFloat(dr.price || item.price);
                     let dr_val = parseFloat(dr.kilo) * dr_p;
                     total += dr_val;
-                    dList.innerHTML += `<div class="bg-white p-2 rounded border border-gray-200">📍 <b>${dr.drop_date}</b> — ${parseFloat(dr.kilo).toLocaleString()} KG<br><span class="text-[10px] text-gray-500">Rate: Rs.${dr_p.toFixed(2)} | Val: Rs.${dr_val.toFixed(2)}</span></div>`;
+                    dList.innerHTML += `<div style="border-bottom: 1px dotted #ccc; padding: 2px 0;">• <b>${dr.drop_date}</b> | ${parseFloat(dr.kilo).toLocaleString()} KG @ Rs.${dr_p.toFixed(2)} = <b>Rs.${dr_val.toFixed(2)}</b></div>`;
                 });
             } else {
-                dSec.classList.add('hidden');
+                dSec.style.display = 'none';
                 total = item.kilo * item.price;
             }
 
@@ -788,7 +805,6 @@ $conn->close();
             document.getElementById('p-bname').innerText = "[" + item.buyer_id + "] " + item.buyer_name;
             document.getElementById('p-loadno').innerText = item.load_number || '-';
             
-            document.getElementById('p-rate').innerText = "Rs. " + parseFloat(item.price).toFixed(2) + " (Base)";
             document.getElementById('p-qty').innerText = parseFloat(item.kilo).toLocaleString() + " KG";
             document.getElementById('p-total').innerText = "Rs. " + total.toFixed(2);
             document.getElementById('p-scale').innerText = "Rs. " + parseFloat(item.scale_fee).toFixed(2);
