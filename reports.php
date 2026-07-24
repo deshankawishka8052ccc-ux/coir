@@ -162,12 +162,23 @@ $transactionsList = [];
 
 while ($row = $result->fetch_assoc()) { 
     $tx_id = $row['id'];
+    
+    // Load Drops Fetching
     $dropRes = $conn->query("SELECT * FROM load_drops WHERE transaction_id = $tx_id ORDER BY drop_date ASC");
     $drops = [];
     while ($dRow = $dropRes->fetch_assoc()) {
         $drops[] = $dRow;
     }
     $row['drops'] = $drops;
+    
+    // එකතු කරපු (Merged) අනෙකුත් බිල්පත් විස්තර ලබාගැනීම
+    $mergedRes = $conn->query("SELECT id, invoice_number, load_number FROM transactions WHERE merged_with = $tx_id");
+    $mergedBills = [];
+    while ($mRow = $mergedRes->fetch_assoc()) {
+        $mergedBills[] = $mRow;
+    }
+    $row['merged_bills'] = $mergedBills;
+
     $transactionsList[] = $row; 
 }
 
@@ -511,32 +522,42 @@ $conn->close();
     <!-- 🌟 THERMAL POS PRINTER RE-ARCHITECTED INVOICE RECEIPT CONTAINER 🌟 -->
     <div id="printInvoiceArea" class="hidden text-black">
         <div style="text-align: center; border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 6px;">
-            <h2 style="font-size: 16px; font-weight: 900; margin: 0; letter-spacing: 1px;">SEHANSA COIR</h2>
-            <p style="font-size: 9px; font-weight: bold; margin: 2px 0 0 0; text-transform: uppercase;">Coir Pith & Shell Processing</p>
-            <p style="font-size: 9px; margin: 1px 0 0 0;">Tel: 0778378758</p>
+            
+            <!-- Logo area -->
+            <div style="display: flex; justify-content: center; align-items: center; margin-bottom: 5px;">
+                <img src="logo.jpeg" alt="Logo" style="width: 65px; height: auto; object-fit: contain;">
+            </div>
+            
+            <h2 style="font-size: 25px; font-weight: 1000; margin: 0; letter-spacing: 1px; font-family: courier new;"><b>SEHANSA COIR</b></h2>
+            <p style="font-size: 14px; font-weight: bold; margin: 2px 0 0 0; text-transform: uppercase;">Coir Pith & Shell Processing</p>
+            <p style="font-size: 14px; margin: 1px 0 0 0;"><b>Tel: 0778378758</b></p>
         </div>
         
-        <div style="font-size: 10px; line-height: 1.3; border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 6px;">
+        <div style="font-size: 14px; line-height: 1.3; border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 6px;">
             <div style="display: flex; justify-content: space-between;">
-                <span>Bill ID: <b id="p-inv"></b></span>
+                <span><b>Bill ID:</b> <b id="p-inv"></b></span>
                 <span id="p-date" style="font-weight: bold;"></span>
             </div>
             <div style="margin-top: 2px;">
-                <span>Buyer: <b id="p-bname"></b></span>
+                <span><b>Buyer:</b> <b id="p-bname"></b></span>
             </div>
             <div style="margin-top: 2px;">
-                <span>Vehicle/Load ID: <b id="p-loadno"></b></span>
+                <span><b>Vehicle/Load ID:</b> <b id="p-loadno"></b></span>
+            </div>
+            <!-- එකතු කළ බිල්පත් අංක මුද්‍රණය වන නව කොටස (Combined Bills Area) -->
+            <div id="p-combined-bills-area" style="margin-top: 2px; font-size: 12px; display: none;">
+                <span style="color: #444;"><b>Combined Bills:</b> <b id="p-combined-list"></b></span>
             </div>
         </div>
         
         <!-- Drops Timeline Breakdown Plate for Receipt -->
-        <div id="p-drops-section" style="margin-bottom: 6px; font-size: 9px; background: #f9f9f9; padding: 4px; border: 1px solid #ddd; border-radius: 4px; hidden">
+        <div id="p-drops-section" style="margin-bottom: 6px; font-size: 9px; background: #f9f9f9; padding: 4px; border: 1px solid #ddd; border-radius: 4px; display: none;">
             <p style="font-weight: bold; margin: 0 0 3px 0; text-transform: uppercase; font-size: 9px;">Kilo Drops Breakdown:</p>
             <div id="p-drops-list" style="display: flex; flex-direction: column; gap: 2px;"></div>
         </div>
 
         <!-- Tight-fitted Content Ledger Table for 80mm Roll -->
-        <table style="w-full text-left; font-size: 10px; border-collapse: collapse; width: 100%;">
+        <table style="width: 100%; text-left; font-size: 16px; border-collapse: collapse;">
             <thead>
                 <tr style="border-bottom: 1px solid #000; font-weight: bold;">
                     <th style="padding: 3px 0; text-align: left;">Description</th>
@@ -545,31 +566,31 @@ $conn->close();
             </thead>
             <tbody style="line-height: 1.4;">
                 <tr>
-                    <td style="padding: 3px 0; color: #333;">Total Qty (<span id="p-qty" style="font-weight: bold;"></span>)</td>
+                    <td style="padding: 3px 0; color: #000;"><b>Total Qty</b> (<span id="p-qty" style="font-weight: bold;"></span>)</td>
                     <td style="padding: 3px 0; text-align: right; font-weight: bold;" id="p-total"></td>
                 </tr>
                 <tr>
-                    <td style="padding: 3px 0; color: #555;">Scale Fee (-)</td>
+                    <td style="padding: 3px 0; color: #000;"><b>Scale Fee (-)</b></td>
                     <td style="padding: 3px 0; text-align: right;" id="p-scale"></td>
                 </tr>
                 <tr>
-                    <td style="padding: 3px 0; color: #555;">Due Money Deduction (-)</td>
+                    <td style="padding: 3px 0; color: #000;"><b>Due Money Deduction</b> (-)</td>
                     <td style="padding: 3px 0; text-align: right; color: red;" id="p-debt"></td>
                 </tr>
                 <tr>
-                    <td style="padding: 3px 0; color: #555;">Extra Naya Settlement (-)</td>
+                    <td style="padding: 3px 0; color: #000;"><b>Extra Naya Settlement (-)</b></td>
                     <td style="padding: 3px 0; text-align: right; color: purple; font-weight: bold;" id="p-extra-naya"></td>
                 </tr>
-                <tr style="border-top: 1px dashed #000; font-size: 11px; font-weight: 900;">
+                <tr style="border-top: 1px dashed #000; font-size: 16spx; font-weight: 900;">
                     <td style="padding: 5px 0; text-transform: uppercase;">Net Paid Sum:</td>
-                    <td style="padding: 5px 0; text-align: right; font-size: 12px;" id="p-net"></td>
+                    <td style="padding: 5px 0; text-align: right; font-size: 16px;" id="p-net"></td>
                 </tr>
             </tbody>
         </table>
         
         <div style="margin-top: 25px; display: flex; justify-content: space-between; text-align: center; font-size: 9px;">
-            <div style="border-top: 1px dotted #000; width: 32mm; pt-1; margin-top: 15px;">Prepared By</div>
-            <div style="border-top: 1px dotted #000; width: 32mm; pt-1; margin-top: 15px;">Verified Op</div>
+            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;">Prepared By</div>
+            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;">Verified Op</div>
         </div>
         
         <div style="text-align: center; font-size: 8px; color: #666; margin-top: 15px; font-weight: bold; text-transform: uppercase;">
@@ -666,7 +687,6 @@ $conn->close();
                 extraDebt += parseFloat(cb.dataset.due) || 0;
             });
 
-            // මුළු කිලෝ ගණනට Drops වල එකතුව Auto එකතු වේ.
             document.getElementById('editKilo').value = (baseKilo + extraKilo).toFixed(2);
             document.getElementById('editDebt').value = (currentItemOriginalDebt + extraDebt).toFixed(2);
             
@@ -696,7 +716,6 @@ $conn->close();
                     addKiloDropField(dr.drop_date, dr.kilo, dr.price || item.price); 
                 });
             } else {
-                // කිසිම Drop එකක් නැත්නම් Default එකක් add කරනවා පහසුවට
                 addKiloDropField('', currentItemOriginalKilo, item.price);
             }
 
@@ -804,6 +823,23 @@ $conn->close();
             document.getElementById('p-date').innerText = item.received_date;
             document.getElementById('p-bname').innerText = "[" + item.buyer_id + "] " + item.buyer_name;
             document.getElementById('p-loadno').innerText = item.load_number || '-';
+            
+            // --- COMBINED BILLS DISPLAY LOGIC ---
+            let combinedArea = document.getElementById('p-combined-bills-area');
+            let combinedList = document.getElementById('p-combined-list');
+            
+            if (item.merged_bills && item.merged_bills.length > 0) {
+                let billNames = item.merged_bills.map(b => {
+                    let bNo = b.invoice_number ? b.invoice_number : 'INV-' + b.id;
+                    return `${bNo} (${b.load_number || '-'})`;
+                }).join(', ');
+                
+                combinedList.innerText = billNames;
+                combinedArea.style.display = 'block';
+            } else {
+                combinedArea.style.display = 'none';
+                combinedList.innerText = '';
+            }
             
             document.getElementById('p-qty').innerText = parseFloat(item.kilo).toLocaleString() + " KG";
             document.getElementById('p-total').innerText = "Rs. " + total.toFixed(2);

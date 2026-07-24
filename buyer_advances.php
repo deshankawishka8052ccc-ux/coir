@@ -51,20 +51,48 @@ if (isset($_GET['delete_id'])) {
     exit();
 }
 
-// --- 3. FETCH BUYERS FOR DROPDOWN ---
+// --- 3. FETCH BUYERS FOR DROPDOWN / SEARCH ---
 $buyers_res = $conn->query("SELECT buyer_id, buyer_name FROM buyers ORDER BY buyer_name ASC");
 $buyers_list = [];
 while($b_row = $buyers_res->fetch_assoc()) {
     $buyers_list[] = $b_row;
 }
 
-// --- 4. FETCH ADVANCES (ඔයාට Error එක ආපු QUERY එක නිවැරදිව මෙතන තියෙනවා) ---
-$sql = "SELECT a.*, b.buyer_name 
-        FROM buyer_advances a 
-        JOIN buyers b ON a.buyer_id = b.buyer_id 
-        ORDER BY a.date_recorded DESC";
-$result = $conn->query($sql);
+// --- 4. FILTER HANDLING BY BUYER ---
+$selected_buyer = isset($_GET['search_buyer_id']) ? $conn->real_escape_string($_GET['search_buyer_id']) : '';
 
+// Summary Variables
+$total_debt = 0;
+$total_deduction = 0;
+$net_balance = 0;
+
+if (!empty($selected_buyer)) {
+    // තෝරාගත් ගැනුම්කරුගේ දත්ත පමණක් ලබාගැනීම
+    $sql = "SELECT a.*, b.buyer_name 
+            FROM buyer_advances a 
+            JOIN buyers b ON a.buyer_id = b.buyer_id 
+            WHERE a.buyer_id = '$selected_buyer'
+            ORDER BY a.date_recorded DESC";
+            
+    // සමස්ත එකතුවන් (Summary Calculations)
+    $summary_res = $conn->query("SELECT 
+                        SUM(CASE WHEN type = 'Debt' THEN amount ELSE 0 END) as total_d,
+                        SUM(CASE WHEN type = 'Deduction' THEN amount ELSE 0 END) as total_c
+                     FROM buyer_advances WHERE buyer_id = '$selected_buyer'");
+    if ($s_row = $summary_res->fetch_assoc()) {
+        $total_debt = floatval($s_row['total_d']);
+        $total_deduction = floatval($s_row['total_c']);
+        $net_balance = $total_debt - $total_deduction;
+    }
+} else {
+    // කිසිවෙකු තෝරා නොමැති නම් සියලුම වාර්තා පෙන්වීම
+    $sql = "SELECT a.*, b.buyer_name 
+            FROM buyer_advances a 
+            JOIN buyers b ON a.buyer_id = b.buyer_id 
+            ORDER BY a.date_recorded DESC";
+}
+
+$result = $conn->query($sql);
 $advances_list = [];
 while ($row = $result->fetch_assoc()) {
     $advances_list[] = $row;
@@ -144,6 +172,53 @@ while ($row = $result->fetch_assoc()) {
                 <div class="p-4 bg-red-100 border-l-4 border-red-500 text-red-800 rounded-xl font-bold text-sm"><?php echo $error; ?></div>
             <?php endif; ?>
 
+            <!-- SEARCH / FILTER SECTION -->
+            <div class="bg-white p-6 shadow-md rounded-[2rem] border">
+                <form method="GET" action="" class="flex flex-col md:flex-row items-end gap-4">
+                    <div class="flex-1 w-full">
+                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">ගැනුම්කරු අනුව විස්තර සෙවීම (Search by Buyer)</label>
+                        <select name="search_buyer_id" class="w-full border-2 p-3 rounded-xl uppercase font-semibold bg-white outline-none focus:border-green-500">
+                            <option value="">-- සියලුම ගැනුම්කරුවන්ගේ විස්තර පෙන්වන්න --</option>
+                            <?php foreach($buyers_list as $b): ?>
+                                <option value="<?php echo $b['buyer_id']; ?>" <?php echo $selected_buyer == $b['buyer_id'] ? 'selected' : ''; ?>>
+                                    <?php echo strtoupper($b['buyer_name']); ?> (<?php echo $b['buyer_id']; ?>)
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="flex gap-2 w-full md:w-auto">
+                        <button type="submit" class="flex-1 md:flex-none bg-[#5d4037] hover:bg-[#4e342e] text-white font-bold px-6 py-3.5 rounded-xl transition flex items-center justify-center gap-2">
+                            <i data-lucide="search" class="w-4 h-4"></i> Search
+                        </button>
+                        <?php if(!empty($selected_buyer)): ?>
+                            <a href="buyer_advances.php" class="bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold px-6 py-3.5 rounded-xl transition flex items-center justify-center">
+                                Clear
+                            </a>
+                        <?php endif; ?>
+                    </div>
+                </form>
+            </div>
+
+            <!-- BUYER FINANCIAL SUMMARY (පෙන්වන්නේ සෙවීමක් කර ඇති විට පමණි) -->
+            <?php if(!empty($selected_buyer)): ?>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div class="bg-white p-6 rounded-[2rem] border shadow-sm border-l-4 border-l-red-500">
+                    <p class="text-xs font-bold text-gray-400 uppercase">මුළු ලබාගත් ණය (Total Extra Debt)</p>
+                    <p class="text-2xl font-black text-red-600 mt-1">Rs. <?php echo number_format($total_debt, 2); ?></p>
+                </div>
+                <div class="bg-white p-6 rounded-[2rem] border shadow-sm border-l-4 border-l-purple-500">
+                    <p class="text-xs font-bold text-gray-400 uppercase">බිල්පත් වලින් කැපූ මුළු මුදල (Total Deductions)</p>
+                    <p class="text-2xl font-black text-purple-600 mt-1">Rs. <?php echo number_format($total_deduction, 2); ?></p>
+                </div>
+                <div class="bg-white p-6 rounded-[2rem] border shadow-sm border-l-4 border-l-green-600 <?php echo $net_balance > 0 ? 'bg-amber-50/50' : 'bg-green-50/50'; ?>">
+                    <p class="text-xs font-bold text-gray-400 uppercase">තවමත් ගෙවීමට ඇති ඉතිරි ණය (Net Due Balance)</p>
+                    <p class="text-2xl font-black <?php echo $net_balance > 0 ? 'text-amber-700' : 'text-green-700'; ?> mt-1">
+                        Rs. <?php echo number_format($net_balance, 2); ?>
+                    </p>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <!-- Input Form Card -->
             <div class="bg-white shadow-md rounded-[2rem] border overflow-hidden">
                 <div class="bg-[#5d4037] p-4 text-white font-bold flex items-center gap-2">
@@ -155,7 +230,9 @@ while ($row = $result->fetch_assoc()) {
                         <select name="buyer_id" required class="w-full border-2 p-3 rounded-xl uppercase font-semibold bg-white outline-none focus:border-green-500">
                             <option value="">-- බායර් කෙනෙක් තෝරන්න --</option>
                             <?php foreach($buyers_list as $b): ?>
-                                <option value="<?php echo $b['buyer_id']; ?>"><?php echo strtoupper($b['buyer_name']); ?> (<?php echo $b['buyer_id']; ?>)</option>
+                                <option value="<?php echo $b['buyer_id']; ?>" <?php echo $selected_buyer == $b['buyer_id'] ? 'selected' : ''; ?>>
+                                    <?php echo strtoupper($b['buyer_name']); ?> (<?php echo $b['buyer_id']; ?>)
+                                </option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -186,7 +263,8 @@ while ($row = $result->fetch_assoc()) {
             <!-- History Table Card -->
             <div class="space-y-4">
                 <h2 class="text-base font-black text-[#5d4037] flex items-center gap-2">
-                    <i data-lucide="history" class="text-green-600"></i> ලබාදුන් අමතර ණය සහ බිල්පත් වලින් කැපීම් ඉතිහාසය
+                    <i data-lucide="history" class="text-green-600"></i> 
+                    <?php echo !empty($selected_buyer) ? "තෝරාගත් ගැනුම්කරුගේ ලබාදුන් අමතර ණය සහ බිල්පත් වලින් කැපීම් ඉතිහාසය" : "සියලුම ලබාදුන් අමතර ණය සහ බිල්පත් වලින් කැපීම් ඉතිහාසය"; ?>
                 </h2>
                 <div class="bg-white rounded-[2rem] shadow-sm border overflow-hidden">
                     <div class="overflow-x-auto">
