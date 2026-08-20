@@ -571,11 +571,11 @@ $conn->close();
                 </tr>
                 <tr>
                     <td style="padding: 3px 0; color: #000;"><b>Scale Fee (-)</b></td>
-                    <td style="padding: 3px 0; text-align: right;" id="p-scale"></td>
+                    <td style="padding: 3px 0; text-align: right; font-weight: bold;" id="p-scale"></td>
                 </tr>
                 <tr>
                     <td style="padding: 3px 0; color: #000;"><b>Due Money Deduction</b> (-)</td>
-                    <td style="padding: 3px 0; text-align: right; color: red;" id="p-debt"></td>
+                    <td style="padding: 3px 0; text-align: right; color: red; font-weight: bold;" id="p-debt"></td>
                 </tr>
                 <tr>
                     <td style="padding: 3px 0; color: #000;"><b>Extra Naya Settlement (-)</b></td>
@@ -589,12 +589,12 @@ $conn->close();
         </table>
         
         <div style="margin-top: 25px; display: flex; justify-content: space-between; text-align: center; font-size: 9px;">
-            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;">Prepared By</div>
-            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;">Verified Op</div>
+            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;"><b>Prepared By</b></div>
+            <div style="border-top: 1px dotted #000; width: 32mm; margin-top: 15px;"><b>Verified By</b></div>
         </div>
         
-        <div style="text-align: center; font-size: 8px; color: #666; margin-top: 15px; font-weight: bold; text-transform: uppercase;">
-            Thank You! Come Again.
+        <div style="text-align: center; font-size: 8px; color: #666; margin-top: 15px; font-weight: bold; text-transform: uppercase;"><b>
+            Thank You! Come Again.<b>
         </div>
     </div>
 
